@@ -274,6 +274,54 @@
             .catch(function () { /* leave the select empty */ });
     }
 
+    var PromoBanner = {
+        STORAGE_KEY: 'promo_match_dismissed',
+        isDismissed: function () {
+            try {
+                return !!(global.localStorage && global.localStorage.getItem(this.STORAGE_KEY) === '1');
+            } catch (err) {
+                return false;
+            }
+        },
+        dismiss: function (btn) {
+            try {
+                if (global.localStorage) {
+                    global.localStorage.setItem(this.STORAGE_KEY, '1');
+                }
+            } catch (err) {}
+            var banner = btn && btn.closest ? btn.closest('.promo_banner') : document.querySelector('.promo_banner');
+            if (banner) {
+                banner.style.display = 'none';
+            }
+        },
+        updateBanner: function (banner) {
+            if (!banner) return;
+            if (this.isDismissed()) {
+                banner.style.display = 'none';
+                return;
+            }
+            if (global.APP_PROMO !== undefined) {
+                banner.style.display = (global.APP_PROMO && global.APP_PROMO.active) ? '' : 'none';
+            } else {
+                var today = new Date().toISOString().slice(0, 10);
+                banner.style.display = (today <= '2027-12-31') ? '' : 'none';
+            }
+        },
+        init: function (root) {
+            root = root || document;
+            var banners = root.querySelectorAll('.promo_banner');
+            for (var i = 0; i < banners.length; i++) {
+                this.updateBanner(banners[i]);
+            }
+        },
+        setPromoActive: function (active) {
+            global.APP_PROMO = { active: !!active };
+            this.init(document);
+        }
+    };
+
+    global.PromoBanner = PromoBanner;
+
     function bind(root) {
         root = root || document;
         var nodes = root.querySelectorAll('[data-string],[data-visible-if],[data-options]');
@@ -282,6 +330,7 @@
             applyShowIf(nodes[i]);
             applyOptions(nodes[i]);
         }
+        PromoBanner.init(root);
     }
 
     function setLanguage(lang) {
