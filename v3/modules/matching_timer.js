@@ -2,7 +2,26 @@
  * Created by rdeso_000 on 2/15/2015.
  */
 define([],function(){
-	var time_left, check_time;
+	var time_left, check_time, fetched = false;
+	function fetchServerTime(onDone){
+		if (fetched) return;
+		fetched = true;
+		require(["http"],function($http){
+			$http.post({
+				scr:$http.api.matching_time_left,
+				silent:1,
+				onload:function(res){
+					var i=JSN(res);
+					time_left = _N(i.seconds_left);
+					check_time=Math.floor(_T()/1000);
+					if (window.PromoBanner) {
+						window.PromoBanner.setPromoActive(_N(i.promo_active) === 1);
+					}
+					if (onDone) onDone();
+				}
+			});
+		});
+	}
 	return {
 		init:function(){
 			var self = this;
@@ -11,6 +30,9 @@ define([],function(){
 				check_time = _D(TMatching)?TMatching.check_time:undefined,
 				kevents.listen("SecondTic", self.onSecondTic, self);
 				self.onSecondTic();
+				if (window.APP_PROMO === undefined) {
+					fetchServerTime();
+				}
 			});
 		},
 		onSecondTic:function(){
@@ -45,21 +67,7 @@ define([],function(){
 			}
 
 			if( !showTimer() ){
-				require(["http"],function($http){
-					$http.post({
-						scr:$http.api.matching_time_left,
-						silent:1,
-						onload:function(res){
-							var i=JSN(res);
-							time_left = _N(i.seconds_left);
-							check_time=Math.floor(_T()/1000);
-							if (_D(i.promo_active) && window.PromoBanner) {
-								window.PromoBanner.setPromoActive(_N(i.promo_active) === 1);
-							}
-							setVal();
-						}
-					});
-				});
+				fetchServerTime(showTimer);
 			}
 			return d;
 		}
