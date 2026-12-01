@@ -300,12 +300,7 @@
                 banner.style.display = 'none';
                 return;
             }
-            if (global.APP_PROMO !== undefined) {
-                banner.style.display = (global.APP_PROMO && global.APP_PROMO.active) ? '' : 'none';
-            } else {
-                var today = new Date().toISOString().slice(0, 10);
-                banner.style.display = (today <= '2027-12-31') ? '' : 'none';
-            }
+            banner.style.display = (global.APP_PROMO && global.APP_PROMO.active) ? '' : 'none';
         },
         init: function (root) {
             root = root || document;
