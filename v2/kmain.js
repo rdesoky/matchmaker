@@ -170,6 +170,27 @@ var MatchingTimer={
 		this.check_time = _D(TMatching)?TMatching.check_time:undef,
 		KEvents.listen("SecondTic", this.onSecondTic, this);
 		this.onSecondTic();
+		if (window.APP_PROMO === undefined) {
+			this.fetchTimeLeft();
+		}
+	},
+	fetchTimeLeft:function(onDone){
+		if (this._fetching) return;
+		this._fetching = true;
+		var self = this;
+		Http.post({
+			scr:"matching_time_left.pl",
+			silent:1,
+			onload:function(res){
+				var i=JSN(res);
+				self.time_left = _N(i.seconds_left);
+				self.check_time=Math.floor(_T()/1000);
+				if (window.PromoBanner) {
+					window.PromoBanner.setPromoActive(_N(i.promo_active) === 1);
+				}
+				if (onDone) onDone();
+			}
+		});
 	},
 	onSecondTic:function(){
 		_A( _CL("MatchingTimer"), this.render() );
@@ -204,19 +225,7 @@ var MatchingTimer={
 		};
 
 		if( !setVal() ){
-			Http.post({
-				scr:"matching_time_left.pl",
-				silent:1,
-				onload:function(res){
-					var i=JSN(res)
-					self.time_left = _N(i.seconds_left);
-					self.check_time=Math.floor(_T()/1000);
-					if (_D(i.promo_active) && window.PromoBanner) {
-						window.PromoBanner.setPromoActive(_N(i.promo_active) === 1);
-					}
-					setVal();
-				}
-			});
+			this.fetchTimeLeft(setVal);
 		}
 		return d;
 	}
