@@ -719,6 +719,7 @@
 		<option value="8">ون كارد</option>
 		<option value="9">تحويل تليفون</option>
 		<option value="10">فودافون كاش</option>
+		<option value="11">عرض التوفيق</option>
 
 	</payment_channels>
 

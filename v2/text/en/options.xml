@@ -714,6 +714,7 @@
 		<option value="8">One Card</option>
 		<option value="9">Mobile Transfer</option>
 		<option value="10">Vodafone Cash</option>
+		<option value="11">Match Promo</option>
 
 	</payment_channels>
 

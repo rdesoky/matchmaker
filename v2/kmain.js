@@ -211,6 +211,9 @@ var MatchingTimer={
 					var i=JSN(res)
 					self.time_left = _N(i.seconds_left);
 					self.check_time=Math.floor(_T()/1000);
+					if (_D(i.promo_active) && window.PromoBanner) {
+						window.PromoBanner.setPromoActive(_N(i.promo_active) === 1);
+					}
 					setVal();
 				}
 			});

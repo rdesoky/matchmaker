@@ -91,6 +91,7 @@
 
 					<p>To start contacting with $V{mate}, login to your KOBOOL account and a communication page will be opened to send and recieve messages.
 					</p>
+					$V{free_point_note}
 					<p>
 						Both you and $V{mate} will be excluded from the next Electornic Matching 
 						unless one of you declines from proceeding with marriage relationship 
