@@ -214,7 +214,7 @@ test('build: rewriteNotFoundRedirect prefixes the 404 target only when a base is
     const file = path.join(dir, '404.html');
     const html = [
         '<script>',
-        "if (window.location.pathname !== '/index.html') window.location.replace('/index.html');",
+        "if (window.location.pathname !== '/index.html') window.location.replace('/index.html' + window.location.search + window.location.hash);",
         '</script>',
         '<a href="/index.html">Home</a>'
     ].join('\n');
@@ -228,12 +228,71 @@ test('build: rewriteNotFoundRedirect prefixes the 404 target only when a base is
         const out = fs.readFileSync(file, 'utf8');
         // The guard must follow the redirect target so a missing home page cannot loop.
         assert.match(out, /pathname !== '\/repo\/index\.html'/);
-        assert.match(out, /replace\('\/repo\/index\.html'\)/);
+        assert.match(out, /replace\('\/repo\/index\.html' \+ window\.location\.search \+ window\.location\.hash\)/);
         assert.match(out, /href="\/repo\/index\.html"/);
         assert.doesNotMatch(out, /['"]\/index\.html['"]/);
 
         fs.unlinkSync(file);
         assert.strictEqual(rewriteNotFoundRedirect(dir, '/repo'), 0);
+    } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test('404.html: preserves query string and hash on redirect and with --base', () => {
+    const os = require('os');
+    const vm = require('vm');
+    const { rewriteNotFoundRedirect } = require(path.join(TOOLS, 'build'));
+    const rawHtml = fs.readFileSync(path.join(ROOT, '404.html'), 'utf8');
+
+    function runRedirectScript(html, loc) {
+        const match = html.match(/<script>([\s\S]*?)<\/script>/);
+        assert.ok(match, '404.html must contain an inline redirect script');
+        const replacements = [];
+        const sandbox = {
+            window: {
+                location: {
+                    pathname: loc.pathname,
+                    search: loc.search,
+                    hash: loc.hash,
+                    replace(target) { replacements.push(target); }
+                }
+            }
+        };
+        sandbox.globalThis = sandbox;
+        vm.createContext(sandbox);
+        vm.runInContext(match[1], sandbox);
+        return replacements;
+    }
+
+    assert.deepStrictEqual(
+        runRedirectScript(rawHtml, { pathname: '/old/path', search: '?lang=en&x=1', hash: '#pg=mem&mem=42' }),
+        ['/index.html?lang=en&x=1#pg=mem&mem=42']
+    );
+    assert.deepStrictEqual(
+        runRedirectScript(rawHtml, { pathname: '/old/path', search: '', hash: '' }),
+        ['/index.html']
+    );
+    assert.deepStrictEqual(
+        runRedirectScript(rawHtml, { pathname: '/index.html', search: '?lang=en', hash: '#pg=home' }),
+        []
+    );
+
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kobool-404-real-'));
+    try {
+        fs.writeFileSync(path.join(dir, '404.html'), rawHtml);
+        assert.strictEqual(rewriteNotFoundRedirect(dir, '/repo'), 1);
+        const rewritten = fs.readFileSync(path.join(dir, '404.html'), 'utf8');
+        assert.match(rewritten, /replace\('\/repo\/index\.html' \+ window\.location\.search \+ window\.location\.hash\)/);
+        assert.doesNotMatch(rewritten, /['"]\/index\.html['"]/);
+        assert.deepStrictEqual(
+            runRedirectScript(rewritten, { pathname: '/repo/missing', search: '?lang=ar', hash: '#pg=search' }),
+            ['/repo/index.html?lang=ar#pg=search']
+        );
+        assert.deepStrictEqual(
+            runRedirectScript(rewritten, { pathname: '/repo/index.html', search: '?lang=ar', hash: '#pg=search' }),
+            []
+        );
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -863,6 +922,74 @@ test('config: other hosts keep the baked API base', () => {
     );
 });
 
+function evalAnalyticsConfig(host, analyticsId, codeOverride) {
+    const vm = require('vm');
+    let code = codeOverride || fs.readFileSync(path.join(ROOT, 'shared', 'config.js'), 'utf8');
+    if (analyticsId !== undefined) {
+        code = code.replace(/analyticsId:\s*'[^']*'/, `analyticsId: '${analyticsId}'`);
+    }
+    const appendedScripts = [];
+    const doc = {
+        createElement(tag) {
+            return { tagName: tag.toUpperCase(), async: false, src: '' };
+        },
+        head: {
+            appendChild(el) { appendedScripts.push(el); }
+        }
+    };
+    const window = {
+        location: { hostname: host },
+        document: doc
+    };
+    const sandbox = { window, document: doc };
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(code, sandbox);
+    return { window, appendedScripts };
+}
+
+test('config: analytics loader sets GoogleAnalyticsObject and suppresses GA when empty or on localhost', () => {
+    // 1. Non-localhost host with analyticsId configured loads analytics.js and sets GoogleAnalyticsObject.
+    const prod = evalAnalyticsConfig('www.kobool.com', 'UA-74527671-1');
+    assert.strictEqual(prod.window.APP_CONFIG.analyticsId, 'UA-74527671-1');
+    assert.strictEqual(prod.window.GoogleAnalyticsObject, 'ga');
+    assert.strictEqual(typeof prod.window.ga, 'function');
+    assert.strictEqual(typeof prod.window.ga.l, 'number');
+    assert.strictEqual(prod.appendedScripts.length, 1);
+    assert.strictEqual(prod.appendedScripts[0].tagName, 'SCRIPT');
+    assert.strictEqual(prod.appendedScripts[0].async, true);
+    assert.strictEqual(prod.appendedScripts[0].src, 'https://www.google-analytics.com/analytics.js');
+    assert.strictEqual(prod.window.ga.q.length, 1);
+    assert.deepStrictEqual(Array.from(prod.window.ga.q[0]), ['create', 'UA-74527671-1', 'auto']);
+
+    prod.window.ga('send', 'pageview', 'home');
+    assert.strictEqual(prod.window.ga.q.length, 2);
+    assert.deepStrictEqual(Array.from(prod.window.ga.q[1]), ['send', 'pageview', 'home']);
+
+    // 2. Empty analyticsId (source default / dev / staging) makes ga() a no-op without loading analytics.js.
+    const empty = evalAnalyticsConfig('www.kobool.com');
+    assert.strictEqual(empty.window.APP_CONFIG.analyticsId, '');
+    assert.strictEqual(empty.window.GoogleAnalyticsObject, undefined);
+    assert.strictEqual(empty.appendedScripts.length, 0);
+    assert.strictEqual(typeof empty.window.ga, 'function');
+    assert.strictEqual(empty.window.ga.q, undefined);
+    empty.window.ga('send', 'pageview', 'home');
+    assert.strictEqual(empty.window.ga.q, undefined);
+
+    // 3. localhost and 127.0.0.1 suppress GA even when analyticsId is baked in.
+    for (const host of ['localhost', '127.0.0.1']) {
+        const local = evalAnalyticsConfig(host, 'UA-74527671-1');
+        assert.strictEqual(local.window.APP_CONFIG.analyticsId, '', `${host} must clear analyticsId`);
+        assert.strictEqual(local.window.APP_CONFIG.apiBase, '/cgi-bin/', `${host} must keep same-origin apiBase`);
+        assert.strictEqual(local.window.GoogleAnalyticsObject, undefined, `${host} must not set GoogleAnalyticsObject`);
+        assert.strictEqual(local.appendedScripts.length, 0, `${host} must not append analytics.js`);
+        assert.strictEqual(typeof local.window.ga, 'function');
+        assert.strictEqual(local.window.ga.q, undefined);
+        local.window.ga('send', 'pageview', 'home');
+        assert.strictEqual(local.window.ga.q, undefined);
+    }
+});
+
 test('validate: shared/config.js host detection is exempt from the localhost rule', () => {
     const os = require('os');
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kobool-hostcfg-'));
@@ -1483,6 +1610,46 @@ test('options bundle: chat fixed messages exist in both languages', () => {
     }
 });
 
+test('build: prod sets analyticsId UA-74527671-1 while dev and staging keep it empty', { timeout: 120000 }, () => {
+    const { ENVIRONMENTS } = require(path.join(TOOLS, 'build'));
+    assert.strictEqual(ENVIRONMENTS.dev.analyticsId, '');
+    assert.strictEqual(ENVIRONMENTS.staging.analyticsId, '');
+    assert.strictEqual(ENVIRONMENTS.prod.analyticsId, 'UA-74527671-1');
+
+    const sourceConfig = fs.readFileSync(path.join(ROOT, 'shared', 'config.js'), 'utf8');
+    assert.match(sourceConfig, /analyticsId:\s*''/);
+
+    for (const env of ['dev', 'staging']) {
+        execFileSync(process.execPath, [path.join(TOOLS, 'build.js'), `--env=${env}`], {
+            cwd: ROOT,
+            stdio: 'pipe'
+        });
+        const built = fs.readFileSync(path.join(ROOT, 'dist', 'shared', 'config.js'), 'utf8');
+        assert.match(built, /analyticsId:""/, `${env} build must keep analyticsId empty`);
+        assert.ok(!built.includes('UA-74527671-1'), `${env} build must not contain prod GA ID`);
+
+        const res = evalAnalyticsConfig('www.kobool.com', undefined, built);
+        assert.strictEqual(res.window.APP_CONFIG.analyticsId, '');
+        assert.strictEqual(res.appendedScripts.length, 0);
+    }
+
+    execFileSync(process.execPath, [path.join(TOOLS, 'build.js'), '--env=prod'], {
+        cwd: ROOT,
+        stdio: 'pipe'
+    });
+    const prodBuilt = fs.readFileSync(path.join(ROOT, 'dist', 'shared', 'config.js'), 'utf8');
+    assert.match(prodBuilt, /analyticsId:"UA-74527671-1"/, 'prod build must inject UA-74527671-1');
+
+    const prodHost = evalAnalyticsConfig('www.kobool.com', undefined, prodBuilt);
+    assert.strictEqual(prodHost.window.APP_CONFIG.analyticsId, 'UA-74527671-1');
+    assert.strictEqual(prodHost.window.GoogleAnalyticsObject, 'ga');
+    assert.strictEqual(prodHost.appendedScripts.length, 1);
+
+    const prodLocal = evalAnalyticsConfig('localhost', undefined, prodBuilt);
+    assert.strictEqual(prodLocal.window.APP_CONFIG.analyticsId, '');
+    assert.strictEqual(prodLocal.appendedScripts.length, 0);
+});
+
 test('smoke: dist builds and validates cleanly', { timeout: 120000 }, () => {
     execFileSync(process.execPath, [path.join(TOOLS, 'build.js'), '--env=prod'], {
         cwd: ROOT,
@@ -1866,6 +2033,71 @@ test('v3 page-nav: refresh clears cache, invokes module onchange(true), and fall
     activePage = 'my';
     pgNav.onCParamChange();
     assert.strictEqual(downloads, 2, 'onCParamChange() without bRefresh must not reload onload-only modules');
+});
+
+test('v3 page-nav: init records initial landing pageview without firing chgPage or extra API calls', () => {
+    const vm = require('vm');
+    let activePage = 'mem';
+    const gaCalls = [];
+    const httpPosts = [];
+    const downloads = [];
+    const firedEvents = [];
+    const listeners = {};
+
+    const jq = () => ({ dom() { return null; }, html() { return this; } });
+    const httpStub = {
+        api: { stats: 'nav6.pl' },
+        post(opts) { httpPosts.push(opts); }
+    };
+    const uStub = {
+        getPageID() { return activePage; },
+        getCParams() { return `pg=${activePage}&mem=42`; },
+        getSParam(k, d) { return d; }
+    };
+    const kevtStub = {
+        fire(name, info) { firedEvents.push({ name, info }); },
+        listen(name, fn, ctx) { (listeners[name] = listeners[name] || []).push({ fn, ctx }); }
+    };
+
+    let pgNav;
+    const sandbox = {
+        window: {},
+        document: { title: '' },
+        _CL() {},
+        ga() { gaCalls.push(Array.from(arguments)); },
+        define(deps, factory) {
+            const map = {
+                jquery: jq,
+                http: httpStub,
+                utils: uStub,
+                'dom-utils': {},
+                kevents: kevtStub
+            };
+            pgNav = factory.apply(null, deps.map((d) => map[d]));
+        },
+        require() {},
+        setTimeout() {},
+        setInterval() {}
+    };
+    sandbox.define.amd = {};
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'v3', 'modules', 'page-nav.js'), 'utf8'), sandbox);
+
+    pgNav.downloadPage = (pageID) => { downloads.push(pageID); };
+
+    pgNav.init();
+
+    assert.deepStrictEqual(downloads, ['mem'], 'init() must render the initial landing page');
+    assert.deepStrictEqual(gaCalls, [['send', 'pageview', 'mem']], 'init() must record the initial landing pageview');
+    assert.strictEqual(firedEvents.length, 0, 'init() must not fire chgPage');
+    assert.strictEqual(httpPosts.length, 0, 'init() must not trigger extra stats API calls');
+    assert.ok(listeners.chgPage && listeners.chgPage.length === 1, 'init() must still register the chgPage listener');
+
+    // Subsequent chgPage events continue sending pageviews via the listener.
+    listeners.chgPage[0].fn.call(listeners.chgPage[0].ctx, { pg: 'search' });
+    assert.deepStrictEqual(gaCalls[1], ['send', 'pageview', 'search']);
+    assert.strictEqual(httpPosts.length, 1);
 });
 
 test('v3 chat: onchange(true) falls back to document root instead of querying boolean true', () => {

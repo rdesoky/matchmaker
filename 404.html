@@ -88,7 +88,7 @@
 <script>
     // Already at the target means /index.html 404'd: show this page instead of
     // replacing the URL with the one it is already on.
-    if (window.location.pathname !== '/index.html') window.location.replace('/index.html');
+    if (window.location.pathname !== '/index.html') window.location.replace('/index.html' + window.location.search + window.location.hash);
 </script>
 </head>
 <body>

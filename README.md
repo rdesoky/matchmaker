@@ -161,8 +161,11 @@ Country and attribute selects are populated from `shared/data/countries.<lang>.j
 
 ## Analytics
 
-Google Analytics is off by default; it is enabled only when `analyticsId` is set
-in `shared/config.js`, and `ga()` is a no-op otherwise.
+Google Analytics is off in source `shared/config.js`, `dev` builds, and `staging`
+builds (`analyticsId` stays empty, and `ga()` is a no-op). `prod` builds inject
+`analyticsId` (`UA-74527671-1`) in `dist/shared/config.js` via `tools/build.js`,
+while `localhost` / `127.0.0.1` previews still clear `analyticsId` at runtime so
+local previews of a `prod` build do not send hits to production GA.
 
 ## Validation
 
