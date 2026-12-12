@@ -183,8 +183,9 @@ local previews of a `prod` build do not send hits to production GA.
 ## Deployment
 
 `.github/workflows/ci.yml` runs tests, a staging build and validation on every
-push and pull request. `.github/workflows/deploy.yml` publishes `dist/` to
-GitHub Pages on every push to `main`; a manual dispatch can target production.
+push and pull request. `.github/workflows/deploy.yml` publishes a production
+`dist/` build to GitHub Pages on every push to `main`; a manual dispatch can
+also target `staging`.
 
 Deployment serves the site from a domain root, so the build keeps root-absolute
 URLs and writes the `CNAME`. No `--base` rewrite is used.
