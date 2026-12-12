@@ -8,8 +8,8 @@ on:
       environment:
         description: Target environment
         type: choice
-        options: [staging, prod]
-        default: staging
+        options: [prod, staging]
+        default: prod
 
 permissions:
   contents: read
@@ -42,13 +42,12 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             echo "name=${{ inputs.environment }}" >> "$GITHUB_OUTPUT"
           else
-            echo "name=staging" >> "$GITHUB_OUTPUT"
+            echo "name=prod" >> "$GITHUB_OUTPUT"
           fi
 
-      # The site is served from a domain root (staging.kobool.com), so URLs
+      # The site is served from a domain root (www.kobool.com), so URLs
       # stay root-absolute and no --base rewrite is needed. The CNAME file
-      # claims the custom domain; HTTPS enforcement is off because every
-      # kobool.com host is http-only.
+      # claims the custom domain.
       - name: Build
         run: |
           if [ "${{ steps.env.outputs.name }}" = "prod" ]; then
@@ -75,7 +74,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment:
-      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'staging' }}
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'prod' }}
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - id: deployment
