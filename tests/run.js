@@ -1753,3 +1753,199 @@ test('picSRC: defaults missing id and gender instead of emitting undefined', () 
     assert.strictEqual(v2Sandbox.U.picSRC(null, undefined), '/cgi-bin/kpic.pl?tn=0&id=0&g=');
     assert.strictEqual(v2Sandbox.U.picSRC(12345, 0, true), '/cgi-bin/kpic.pl?tn=1&id=12345&g=0');
 });
+
+test('index.html: member and guest side menu Refresh items refresh the active view', () => {
+    const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const memberBlock = html.slice(html.indexOf('id="MemberMenu"'), html.indexOf('id="GuestMenu"'));
+    const guestBlock = html.slice(html.indexOf('id="GuestMenu"'), html.indexOf('id="RightSide"'));
+
+    for (const [label, block] of [['MemberMenu', memberBlock], ['GuestMenu', guestBlock]]) {
+        const refreshMatch = block.match(/<li\b[^>]*data-string="str:refresh"[^>]*>/);
+        assert.ok(refreshMatch, `${label} must include a Refresh menu item`);
+        assert.match(
+            refreshMatch[0],
+            /require\(\s*\[\s*['"]page-nav['"]\s*\]\s*,\s*function\s*\(\s*pgNav\s*\)\s*\{\s*pgNav\.refresh\(\)\s*;?\s*\}\s*\)/,
+            `${label} Refresh must invoke pgNav.refresh()`
+        );
+        assert.ok(
+            !/refreshHeader/.test(refreshMatch[0]),
+            `${label} Refresh must not call refreshHeader`
+        );
+    }
+});
+
+test('v3 page-nav: refresh clears cache, invokes module onchange(true), and falls back to reload()', () => {
+    const vm = require('vm');
+    let httpRefreshes = 0;
+    let activePage = 'list';
+    let requireBehavior = {};
+
+    const jq = () => ({ dom() { return null; }, html() { return this; } });
+    const httpStub = {
+        api: { stats: 'nav6.pl' },
+        refresh() { httpRefreshes++; },
+        post() {}
+    };
+    const uStub = {
+        getPageID() { return activePage; },
+        getCParams() { return `pg=${activePage}`; },
+        getSParam(k, d) { return d; }
+    };
+    const kevtStub = {
+        events: [],
+        fire(name, info) { this.events.push({ name, info }); },
+        listen() {}
+    };
+
+    let pgNav;
+    const sandbox = {
+        window: {},
+        document: { title: '' },
+        _CL() {},
+        define(deps, factory) {
+            const map = {
+                jquery: jq,
+                http: httpStub,
+                utils: uStub,
+                'dom-utils': {},
+                kevents: kevtStub
+            };
+            pgNav = factory.apply(null, deps.map((d) => map[d]));
+        },
+        require(deps, onLoad, onError) {
+            const key = deps[0];
+            if (requireBehavior[key] instanceof Error) {
+                if (onError) onError(requireBehavior[key]);
+                return;
+            }
+            onLoad(requireBehavior[key]);
+        },
+        setTimeout,
+        clearTimeout
+    };
+    sandbox.define.amd = {};
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'v3', 'modules', 'page-nav.js'), 'utf8'), sandbox);
+
+    let downloads = 0;
+    pgNav.downloadPage = () => { downloads++; };
+
+    // 1. Active module implements onchange: calls onchange(true) in-place, no downloadPage/reload.
+    let onchangeArg;
+    requireBehavior.list = {
+        onchange(bRefresh) { onchangeArg = bRefresh; }
+    };
+    pgNav.refresh();
+    assert.strictEqual(httpRefreshes, 1, 'refresh() must call $http.refresh()');
+    assert.strictEqual(onchangeArg, true, 'refresh() must pass true to pgModule.onchange');
+    assert.strictEqual(downloads, 0, 'refresh() must not call downloadPage when onchange exists');
+    assert.strictEqual(kevtStub.events.length, 0, 'refresh() must not fire chgPage when onchange exists');
+
+    // 2. Active module has no onchange: refresh() falls back to reload().
+    activePage = 'my';
+    requireBehavior.my = { onload() {} };
+    pgNav.refresh();
+    assert.strictEqual(httpRefreshes, 2);
+    assert.strictEqual(downloads, 1, 'refresh() must fall back to reload() when module lacks onchange');
+    const lastEvt = kevtStub.events.pop();
+    assert.strictEqual(lastEvt.name, 'chgPage');
+    assert.strictEqual(lastEvt.info.pg, 'my');
+    assert.strictEqual(lastEvt.info.opg, 'my');
+
+    // 3. Active module fails to load: refresh() falls back to reload().
+    activePage = 'help';
+    requireBehavior.help = new Error('no module');
+    pgNav.refresh();
+    assert.strictEqual(httpRefreshes, 3);
+    assert.strictEqual(downloads, 2, 'refresh() must fall back to reload() when module fails to load');
+
+    // 4. Non-refresh param change without onchange / missing module must NOT trigger reload().
+    pgNav.onCParamChange();
+    assert.strictEqual(downloads, 2, 'onCParamChange() without bRefresh must not trigger reload()');
+    activePage = 'my';
+    pgNav.onCParamChange();
+    assert.strictEqual(downloads, 2, 'onCParamChange() without bRefresh must not reload onload-only modules');
+});
+
+test('v3 chat: onchange(true) falls back to document root instead of querying boolean true', () => {
+    const vm = require('vm');
+    const queryCalls = [];
+    const chatBodyEl = { innerHTML: '', appendChild() {} };
+    const docStub = {
+        querySelectorAll(sel) {
+            queryCalls.push(sel);
+            return sel === '#ChatBody' ? [chatBodyEl] : [];
+        },
+        createElement() { return { innerHTML: '', childNodes: [] }; },
+        createDocumentFragment() { return { appendChild() {} }; }
+    };
+
+    let jq, chat, getPageCalls = 0;
+    const sandbox = {
+        window: {},
+        document: docStub,
+        HTMLCollection: function HTMLCollection() {},
+        NodeList: function NodeList() {},
+        KStrings: { onLanguageChange() {} },
+        SSN: {},
+        _N(v) { return parseInt(v, 10) || 0; },
+        _S(k) { return k; },
+        console,
+        define(deps, factory) {
+            if (typeof deps === 'function') {
+                jq = deps();
+                return;
+            }
+            const map = {
+                jquery: jq,
+                'page-nav': {},
+                kui: {},
+                'k-template': {},
+                http: {},
+                utils: {},
+                'dom-utils': {},
+                'top-tabs': {},
+                'ui-selector': function CSelector() {},
+                'check-frame': {},
+                'inline-edit': {},
+                'js-promise': function StubPromise() {}
+            };
+            chat = factory.apply(null, deps.map((d) => map[d]));
+        }
+    };
+    sandbox.define.amd = {};
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'v3', 'modules', 'js-query.js'), 'utf8'), sandbox);
+    vm.runInContext(fs.readFileSync(path.join(ROOT, 'v3', 'modules', 'chat.js'), 'utf8'), sandbox);
+
+    chat.getPage = (page) => {
+        getPageCalls++;
+        assert.strictEqual(page, 0);
+        return {
+            done(cb) {
+                cb({ results: { can_type: 0, total: 0 }, $docFrag: [] });
+            }
+        };
+    };
+    chat.scrollBottom = () => {};
+
+    // When pgNav.refresh() calls chat.onchange(true), it must not throw
+    // `true.querySelectorAll is not a function` and must query document instead.
+    assert.doesNotThrow(() => chat.onchange(true));
+    assert.strictEqual(getPageCalls, 1);
+    assert.ok(queryCalls.includes('#ChatBody'));
+
+    // When chat.onload passes an explicit viewRoot element, onchange must scope to it.
+    let scopedQueries = 0;
+    const customRoot = {
+        querySelectorAll(sel) {
+            scopedQueries++;
+            return sel === '#ChatBody' ? [chatBodyEl] : [];
+        }
+    };
+    chat.onchange(customRoot);
+    assert.strictEqual(scopedQueries, 1);
+    assert.strictEqual(getPageCalls, 2);
+});
