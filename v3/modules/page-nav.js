@@ -74,6 +74,7 @@ define(["jquery", "http", "utils", "dom-utils","kevents"],function($, $http, $u,
 				// effect of the session refresh callback, so an unreachable API
 				// left the page empty behind a spinner.
 				onPgChange();
+				ga('send', 'pageview', $u.getPageID());
 
 				setTimeout(function(){
 					setInterval(chkPage,200);

@@ -45,9 +45,9 @@ const DIST = path.join(ROOT, 'dist');
 // The base is scheme-relative (//api.kobool.com) so it inherits the page's own
 // scheme: http today, https once TLS is terminated in front of the API host.
 const ENVIRONMENTS = {
-    dev: { apiBase: '/cgi-bin/', cname: null },
-    staging: { apiBase: '//api.kobool.com/cgi-bin/', cname: 'staging.kobool.com' },
-    prod: { apiBase: '//api.kobool.com/cgi-bin/', cname: 'www.kobool.com' }
+    dev: { apiBase: '/cgi-bin/', analyticsId: '', cname: null },
+    staging: { apiBase: '//api.kobool.com/cgi-bin/', analyticsId: '', cname: 'staging.kobool.com' },
+    prod: { apiBase: '//api.kobool.com/cgi-bin/', analyticsId: 'UA-74527671-1', cname: 'www.kobool.com' }
 };
 
 // Never copied into dist/, regardless of where they appear.
@@ -393,11 +393,11 @@ function expandIncludes(distDir) {
 function writeConfig(env, apiBaseOverride) {
     const settings = ENVIRONMENTS[env];
     const apiBase = apiBaseOverride || settings.apiBase;
+    const analyticsId = settings.analyticsId || '';
     const source = fs.readFileSync(path.join(ROOT, 'shared', 'config.js'), 'utf8');
-    const replaced = source.replace(
-        /apiBase:\s*'[^']*'/,
-        `apiBase: '${apiBase}'`
-    );
+    const replaced = source
+        .replace(/apiBase:\s*'[^']*'/, `apiBase: '${apiBase}'`)
+        .replace(/analyticsId:\s*(?:'[^']*'|"[^"]*")/, `analyticsId: '${analyticsId}'`);
     fs.mkdirSync(path.join(DIST, 'shared'), { recursive: true });
     fs.writeFileSync(path.join(DIST, 'shared', 'config.js'), replaced, 'utf8');
 }
