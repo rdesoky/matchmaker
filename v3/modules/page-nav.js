@@ -105,6 +105,7 @@ define(["jquery", "http", "utils", "dom-utils","kevents"],function($, $http, $u,
 			window.location.href = cquery;
 		},
 		refresh:function(){
+			$http.refresh();
 			this.onCParamChange(true);
 		},
 		reload:function(){
@@ -120,8 +121,17 @@ define(["jquery", "http", "utils", "dom-utils","kevents"],function($, $http, $u,
 		onCParamChange:function(bRefresh){
 			_CL("TipAnchor");
 			var pageID = $u.getPageID();
+			var self = this;
 			require([pageID],function(pgModule){
-				(pgModule.onchange  && pgModule.onchange(bRefresh))
+				if(pgModule && pgModule.onchange){
+					pgModule.onchange(bRefresh);
+				}else if(bRefresh){
+					self.reload();
+				}
+			},function(){
+				if(bRefresh){
+					self.reload();
+				}
 			});
 			//$("#Menu").removeClass("show_menu");
 		},

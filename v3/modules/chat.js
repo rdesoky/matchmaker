@@ -169,7 +169,8 @@ function($, $pgNav, $kui, $ktmpl, $http, $u, $du, $tabs, CSelector,CCheckFrame, 
 			}
 		},
 		onchange:function(viewRoot){
-			var $root = $("#ChatBody", viewRoot);
+			var root = (viewRoot && (viewRoot.querySelectorAll || $.is(viewRoot))) ? viewRoot : undefined;
+			var $root = $("#ChatBody", root);
 
 			this.getPage(0).done(function(pageInfo){
 				var results = pageInfo.results;
